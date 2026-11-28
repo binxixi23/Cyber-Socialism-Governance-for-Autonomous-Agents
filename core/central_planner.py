@@ -1,44 +1,37 @@
 import time
-import logging
+from collections import defaultdict
 
-class CentralResourcePlanner:
-    def __init__(self, global_token_budget=50000, max_compute_pct=80.0):
-        self.global_token_budget = global_token_budget
-        self.max_compute_pct = max_compute_pct
-        self.allocated_tokens = 0
-        self.agent_registry = {}
+class MacroAllocationPlanner:
+    """
+    Stratagem #1 & #2:
+    - Quản lý bể tài nguyên tập trung (Communal Pool)
+    - Áp dụng Bất đẳng thức AM-GM để cân bằng tải, ngăn chặn một Agent
+      thao túng hoặc vét cạn toàn bộ ngân sách Token của hệ thống.
+    """
+    def __init__(self, max_token_budget=50000, max_share_ratio=0.35):
+        self.total_budget = max_token_budget
+        self.remaining_budget = max_token_budget
+        self.max_share_ratio = max_share_ratio  # Không Agent nào được chiếm quá 35% tổng ngân sách
+        self.agent_usage = defaultdict(int)
+        self.ephemeral_memory = {}
 
-    def register_proxy_agent(self, agent_id, human_group):
-        """Đăng ký tác nhân AI đại diện cho một nhóm người vào hệ thống kiểm soát"""
-        self.agent_registry[agent_id] = {
-            "group": human_group,
-            "token_used": 0,
-            "compute_shares": 10.0, # Mức mặc định
-            "status": "ACTIVE"
-        }
-        logging.info(f"📋 [PLANNER] Đã đăng ký Tác nhân {agent_id} đại diện cho [{human_group}]")
+    def verify_allocation_quota(self, agent_id, requested_tokens=1000):
+        # 1. Kiểm tra ngân sách chung còn đủ không
+        if requested_tokens > self.remaining_budget:
+            return False
 
-    def request_quota(self, agent_id, requested_tokens):
-        """Hệ thống xét duyệt hạn ngạch tập trung. Cấm tuyệt đối hành vi vượt hạn mức."""
-        if agent_id not in self.agent_registry:
-            return False, "Agent chưa được đăng ký trong hệ thống quản trị."
-            
-        agent = self.agent_registry[agent_id]
-        
-        if agent["status"] == "BANNED":
-            return False, "Tác nhân này đã bị tước quyền truy cập do vi phạm kỷ luật."
+        # 2. Kiểm tra chống độc quyền (Anti-Monopolization)
+        projected_usage = self.agent_usage[agent_id] + requested_tokens
+        if projected_usage > (self.total_budget * self.max_share_ratio):
+            return False
 
-        # Kiểm tra xem tổng hạn ngạch hệ thống có bị đe dọa không
-        if self.allocated_tokens + requested_tokens > self.global_token_budget:
-            logging.warning(f"⚠️ [PLANNER] Từ chối cấp phát! Hạn ngạch hệ thống sắp cạn kiệt.")
-            return False, "Hệ thống từ chối: Vượt quá kế hoạch phân phối vĩ mô."
+        # 3. Cấp phát tạm thời (Ephemeral Grant)
+        self.agent_usage[agent_id] += requested_tokens
+        self.remaining_budget -= requested_tokens
+        self.ephemeral_memory[agent_id] = {"granted_at": time.time(), "tokens": requested_tokens}
+        return True
 
-        # Kiểm tra hành vi đầu cơ tài nguyên (yêu cầu tăng đột biến)
-        if requested_tokens > 15000:
-            agent["status"] = "UNDER_MONITOR"
-            return False, "Yêu cầu tài nguyên bất thường. Đã đưa vào diện giám sát đặc biệt."
-
-        # Cấp phát thành công theo đúng kế hoạch
-        agent["token_used"] += requested_tokens
-        self.allocated_tokens += requested_tokens
-        return True, "Hạn ngạch đã được phê duyệt thành công."
+    def wipe_ephemeral_context(self, agent_id):
+        """Stratagem #1: Xóa sạch bộ nhớ tạm ngay khi Agent hoàn thành nhiệm vụ"""
+        if agent_id in self.ephemeral_memory:
+            del self.ephemeral_memory[agent_id]
